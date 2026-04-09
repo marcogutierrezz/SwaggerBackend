@@ -1,0 +1,1853 @@
+openapi: 3.0.3
+info:
+  title: API REST — Sistema de Cupones y Descuentos
+  description: |
+    API RESTful desarrollada con **Laravel 12** para un marketplace de cupones y descuentos.
+
+    ## Autenticación
+    La API utiliza **Laravel Sanctum** (Token-Based Authentication). Para acceder a rutas protegidas,
+    incluir el token en el header de cada solicitud:
+
+    ```
+    Authorization: Bearer {token}
+    ```
+
+    ## Roles del Sistema
+    | Rol | Descripción |
+    |-----|-------------|
+    | `admin` | Acceso total: gestiona categorías, empresas, ofertas y clientes |
+    | `empresa` | Gestiona sus propias ofertas y canjea cupones |
+    | `cliente` | Compra cupones y consulta los suyos |
+    | (público) | Solo puede ver ofertas aprobadas y vigentes |
+
+    ## Ciclo de Vida de una Oferta
+    1. Empresa crea oferta → estado `pending`
+    2. Admin aprueba → estado `approved` (visible públicamente)
+    3. Admin rechaza → estado `rejected`
+
+    ## Proyecto de Cátedra — Desarrollo Backend
+    Framework: Laravel 12 | Auth: Sanctum | Roles: Spatie Permission | BD: MySQL
+  version: "1.0.0"
+  contact:
+    name: Equipo de Desarrollo Backend
+  license:
+    name: Proyecto de Cátedra
+
+servers:
+  - url: http://localhost:8000/api
+    description: Servidor de desarrollo local
+  - url: https://api.tudominio.com/api
+    description: Servidor de producción
+
+tags:
+  - name: Auth
+    description: Registro, login, logout y gestión de cuenta
+  - name: Ofertas Públicas
+    description: Endpoints de acceso público (sin autenticación requerida)
+  - name: Cliente
+    description: Operaciones exclusivas para usuarios con rol `cliente`
+  - name: Empresa
+    description: Operaciones exclusivas para usuarios con rol `empresa`
+  - name: Admin — Categorías
+    description: CRUD de categorías (solo `admin`)
+  - name: Admin — Empresas
+    description: CRUD de empresas afiliadas (solo `admin`)
+  - name: Admin — Ofertas
+    description: CRUD de ofertas y aprobación/rechazo (solo `admin`)
+  - name: Admin — Clientes
+    description: Consulta de clientes registrados (solo `admin`, read-only)
+  - name: Admin — Cupones
+    description: Listado y canje de cupones (solo `admin`)
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token generado por Laravel Sanctum al hacer login o registro
+
+  schemas:
+    # ─── User Resource ───
+    UserResource:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: "Juan"
+        email:
+          type: string
+          format: email
+          example: "juan@example.com"
+        role:
+          type: string
+          enum: [admin, empresa, cliente]
+          example: "cliente"
+
+    # ─── Category Resource ───
+    CategoryResource:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: "Restaurantes"
+
+    # ─── Company Resource ───
+    CompanyResource:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: "Pizza Planet"
+        code:
+          type: string
+          example: "PP001"
+        address:
+          type: string
+          example: "Col. Escalón, San Salvador"
+        contact_name:
+          type: string
+          example: "Carlos López"
+        phone:
+          type: string
+          example: "25550000"
+        email:
+          type: string
+          example: "contacto@pizzaplanet.com"
+        commission_percentage:
+          type: number
+          format: float
+          example: 10.5
+        user_id:
+          type: integer
+          example: 3
+        category:
+          $ref: '#/components/schemas/CategoryResource'
+
+    # ─── Offer Resource ───
+    OfferResource:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        title:
+          type: string
+          example: "2x1 en Pizza Familiar"
+        regular_price:
+          type: number
+          format: float
+          example: 15.00
+        offer_price:
+          type: number
+          format: float
+          example: 8.50
+        start_date:
+          type: string
+          format: date
+          example: "2026-04-01"
+        end_date:
+          type: string
+          format: date
+          example: "2026-04-30"
+        limit_date:
+          type: string
+          format: date
+          example: "2026-05-15"
+        coupon_limit:
+          type: integer
+          nullable: true
+          example: 100
+        description:
+          type: string
+          example: "Disfruta dos pizzas familiares al precio de una."
+        details:
+          type: string
+          nullable: true
+          example: "Válido de lunes a jueves. No aplica en días festivos."
+        status:
+          type: string
+          enum: [pending, approved, rejected]
+          example: "approved"
+        created_at:
+          type: string
+          format: date-time
+          example: "2026-04-01T10:00:00.000000Z"
+        company:
+          type: object
+          properties:
+            id:
+              type: integer
+              example: 1
+            name:
+              type: string
+              example: "Pizza Planet"
+            category:
+              type: object
+              properties:
+                id:
+                  type: integer
+                  example: 2
+                name:
+                  type: string
+                  example: "Restaurantes"
+
+    # ─── Coupon Resource ───
+    CouponResource:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        code:
+          type: string
+          example: "PP0014578923"
+        status:
+          type: string
+          enum: [available, redeemed]
+          example: "available"
+        expiration_date:
+          type: string
+          format: date
+          example: "2026-05-15"
+        created_at:
+          type: string
+          format: date-time
+          example: "2026-04-10T14:30:00.000000Z"
+        offer:
+          $ref: '#/components/schemas/OfferResource'
+        purchase:
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: integer
+              example: 5
+            total_amount:
+              type: number
+              example: 17.00
+
+    # ─── Error Responses ───
+    ValidationError:
+      type: object
+      properties:
+        message:
+          type: string
+          example: "The given data was invalid."
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+          example:
+            email: ["El campo email ya fue tomado."]
+            password: ["El campo password debe tener al menos 6 caracteres."]
+
+    UnauthorizedError:
+      type: object
+      properties:
+        message:
+          type: string
+          example: "Unauthenticated."
+
+    ForbiddenError:
+      type: object
+      properties:
+        message:
+          type: string
+          example: "This action is unauthorized."
+
+    NotFoundError:
+      type: object
+      properties:
+        message:
+          type: string
+          example: "No query results for model [App\\Models\\Offer] 999"
+
+    GenericError:
+      type: object
+      properties:
+        message:
+          type: string
+          example: "Descripción del error."
+
+  responses:
+    Unauthorized:
+      description: Token ausente, inválido o expirado
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/UnauthorizedError'
+    Forbidden:
+      description: Autenticado pero sin permisos suficientes (rol o Policy)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ForbiddenError'
+    NotFound:
+      description: Recurso no encontrado
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/NotFoundError'
+    ValidationFailed:
+      description: Error de validación (Form Request)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationError'
+
+# ═══════════════════════════════════════════════════════
+# PATHS
+# ═══════════════════════════════════════════════════════
+paths:
+
+  # ─────────────────────────────────────────
+  # AUTH
+  # ─────────────────────────────────────────
+  /register:
+    post:
+      tags: [Auth]
+      summary: Registrar nuevo cliente
+      description: |
+        Crea un usuario con rol `cliente`, un perfil de cliente asociado y retorna un Bearer Token.
+
+        **Form Request:** `RegisterRequest`
+        **Validaciones:**
+        - `first_name`: required | string
+        - `last_name`: required | string
+        - `email`: required | email | unique:users
+        - `password`: required | min:6
+        - `phone`: required | digits_between:7,15
+        - `address`: required | string
+        - `dui`: required | digits:9 | unique:clients
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [first_name, last_name, email, password, phone, address, dui]
+              properties:
+                first_name:
+                  type: string
+                  example: "Juan"
+                last_name:
+                  type: string
+                  example: "García"
+                email:
+                  type: string
+                  format: email
+                  example: "juan.garcia@email.com"
+                password:
+                  type: string
+                  minLength: 6
+                  example: "secret123"
+                phone:
+                  type: string
+                  example: "78901234"
+                address:
+                  type: string
+                  example: "Col. San Benito, San Salvador"
+                dui:
+                  type: string
+                  pattern: '^\d{9}$'
+                  example: "012345678"
+      responses:
+        '200':
+          description: Registro exitoso
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/UserResource'
+                  token:
+                    type: string
+                    example: "1|aBcDeFgHiJkLmNoPqRsTuVwXyZ"
+                  role:
+                    type: string
+                    example: "cliente"
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /login:
+    post:
+      tags: [Auth]
+      summary: Iniciar sesión
+      description: |
+        Autentica al usuario y devuelve un Bearer Token.
+
+        **Form Request:** `LoginRequest`
+        **Validaciones:**
+        - `email`: required | email
+        - `password`: required
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: "juan.garcia@email.com"
+                password:
+                  type: string
+                  example: "secret123"
+      responses:
+        '200':
+          description: Login exitoso
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/UserResource'
+                  token:
+                    type: string
+                    example: "2|xYzAbCdEfGhIjKlMnOpQrStUvWx"
+                  roles:
+                    type: array
+                    items:
+                      type: string
+                    example: ["cliente"]
+                  role:
+                    type: string
+                    example: "cliente"
+        '401':
+          description: Credenciales incorrectas
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Credenciales incorrectas"
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /logout:
+    post:
+      tags: [Auth]
+      summary: Cerrar sesión
+      description: Revoca el token de acceso actual del usuario autenticado.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Sesión cerrada correctamente
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Sesión cerrada correctamente"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /me:
+    get:
+      tags: [Auth]
+      summary: Obtener perfil del usuario autenticado
+      description: Devuelve los datos del usuario autenticado, sus roles y permisos.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Perfil del usuario
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/UserResource'
+                  roles:
+                    type: array
+                    items:
+                      type: string
+                    example: ["cliente"]
+                  permissions:
+                    type: array
+                    items:
+                      type: string
+                    example: []
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /change-password:
+    post:
+      tags: [Auth]
+      summary: Cambiar contraseña
+      description: |
+        Permite al usuario autenticado cambiar su contraseña.
+
+        **Form Request:** `ChangePasswordRequest`
+        **Validaciones:**
+        - `current_password`: required
+        - `new_password`: required | min:6 | confirmed (requiere `new_password_confirmation`)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password, new_password_confirmation]
+              properties:
+                current_password:
+                  type: string
+                  example: "secret123"
+                new_password:
+                  type: string
+                  minLength: 6
+                  example: "newSecret456"
+                new_password_confirmation:
+                  type: string
+                  example: "newSecret456"
+      responses:
+        '200':
+          description: Contraseña actualizada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Contraseña actualizada correctamente"
+        '400':
+          description: Contraseña actual incorrecta
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Contraseña actual incorrecta"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  # ─────────────────────────────────────────
+  # OFERTAS PÚBLICAS
+  # ─────────────────────────────────────────
+  /offers:
+    get:
+      tags: [Ofertas Públicas]
+      summary: Listar ofertas aprobadas y vigentes
+      description: |
+        Devuelve todas las ofertas con `status=approved` cuya fecha de vigencia incluye el día actual
+        (`start_date <= today <= end_date`). No requiere autenticación.
+      responses:
+        '200':
+          description: Lista de ofertas públicas
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OfferResource'
+              example:
+                data:
+                  - id: 1
+                    title: "2x1 en Pizza Familiar"
+                    regular_price: 15.00
+                    offer_price: 8.50
+                    start_date: "2026-04-01"
+                    end_date: "2026-04-30"
+                    limit_date: "2026-05-15"
+                    coupon_limit: 100
+                    description: "Dos pizzas familiares al precio de una."
+                    details: "Lunes a jueves únicamente."
+                    status: "approved"
+                    created_at: "2026-04-01T10:00:00.000000Z"
+                    company:
+                      id: 1
+                      name: "Pizza Planet"
+                      category:
+                        id: 2
+                        name: "Restaurantes"
+
+  # ─────────────────────────────────────────
+  # CLIENTE
+  # ─────────────────────────────────────────
+  /purchases:
+    post:
+      tags: [Cliente]
+      summary: Comprar cupones de una oferta
+      description: |
+        Permite a un cliente adquirir uno o más cupones de una oferta aprobada y vigente.
+        Utiliza transacciones de BD para garantizar atomicidad.
+
+        **Middleware:** `auth:sanctum` + `role:cliente`
+        **Authorization:** `PurchasePolicy@create`
+        **Form Request:** `PurchaseRequest`
+        **Validaciones:**
+        - `offer_id`: required | exists:offers,id
+        - `quantity`: required | integer | min:1
+
+        **Lógica de negocio:**
+        - Oferta debe estar `approved`
+        - Fecha actual dentro del rango `[start_date, end_date]`
+        - Stock disponible: `coupon_limit - existing_coupons >= quantity`
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [offer_id, quantity]
+              properties:
+                offer_id:
+                  type: integer
+                  example: 1
+                quantity:
+                  type: integer
+                  minimum: 1
+                  example: 2
+      responses:
+        '201':
+          description: Compra realizada correctamente
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Compra realizada correctamente"
+                  purchase:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                        example: 5
+                      client_id:
+                        type: integer
+                        example: 3
+                      total_amount:
+                        type: number
+                        example: 17.00
+                      created_at:
+                        type: string
+                        example: "2026-04-10T14:30:00.000000Z"
+        '400':
+          description: Error de lógica de negocio
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericError'
+              examples:
+                ofertaNoDisponible:
+                  summary: Oferta no aprobada
+                  value:
+                    message: "Oferta no disponible"
+                fueraDeVigencia:
+                  summary: Fuera de fechas
+                  value:
+                    message: "Oferta fuera de vigencia"
+                sinStock:
+                  summary: Sin cupones disponibles
+                  value:
+                    message: "No hay suficientes cupones disponibles"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Oferta no encontrada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericError'
+              example:
+                message: "Oferta no encontrada"
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          description: Error interno (rollback de transacción)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: "SQLSTATE[23000]: Integrity constraint violation"
+
+  /my-coupons:
+    get:
+      tags: [Cliente]
+      summary: Listar mis cupones
+      description: |
+        Devuelve todos los cupones que pertenecen al cliente autenticado,
+        filtrados por sus propias compras.
+
+        **Middleware:** `auth:sanctum` + `role:cliente`
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Lista de cupones del cliente
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CouponResource'
+              example:
+                data:
+                  - id: 1
+                    code: "PP0014578923"
+                    status: "available"
+                    expiration_date: "2026-05-15"
+                    created_at: "2026-04-10T14:30:00.000000Z"
+                    offer:
+                      id: 1
+                      title: "2x1 en Pizza Familiar"
+                      offer_price: 8.50
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # ─────────────────────────────────────────
+  # EMPRESA
+  # ─────────────────────────────────────────
+  /empresa/offers:
+    get:
+      tags: [Empresa]
+      summary: Listar ofertas propias de la empresa
+      description: |
+        Devuelve únicamente las ofertas asociadas a la empresa del usuario autenticado.
+
+        **Middleware:** `auth:sanctum` + `role:empresa`
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Lista de ofertas de la empresa
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OfferResource'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+    post:
+      tags: [Empresa]
+      summary: Crear oferta (queda en estado pending)
+      description: |
+        Permite a la empresa crear una nueva oferta. La oferta inicia en estado `pending`
+        y requiere aprobación del administrador.
+
+        **Middleware:** `auth:sanctum` + `role:empresa`
+        **Gate:** `gestionar-ofertas`
+        **Validaciones:**
+        - `company_id`: required | exists:companies,id (debe ser la company propia)
+        - `title`: required | string | max:255
+        - `regular_price`: required | numeric | min:0
+        - `offer_price`: required | numeric | min:0 | lt:regular_price
+        - `start_date`: required | date
+        - `end_date`: required | date | after:start_date
+        - `limit_date`: required | date | after:end_date
+        - `coupon_limit`: nullable | integer | min:1
+        - `description`: required | string
+        - `details`: nullable | string
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [company_id, title, regular_price, offer_price, start_date, end_date, limit_date, description]
+              properties:
+                company_id:
+                  type: integer
+                  example: 1
+                title:
+                  type: string
+                  example: "Descuento 30% en todos los platos"
+                regular_price:
+                  type: number
+                  example: 20.00
+                offer_price:
+                  type: number
+                  example: 14.00
+                start_date:
+                  type: string
+                  format: date
+                  example: "2026-05-01"
+                end_date:
+                  type: string
+                  format: date
+                  example: "2026-05-31"
+                limit_date:
+                  type: string
+                  format: date
+                  example: "2026-06-15"
+                coupon_limit:
+                  type: integer
+                  nullable: true
+                  example: 50
+                description:
+                  type: string
+                  example: "30% de descuento en toda la carta."
+                details:
+                  type: string
+                  nullable: true
+                  example: "No aplica con otras promociones."
+      responses:
+        '201':
+          description: Oferta creada (estado pending)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Oferta creada exitosamente"
+                  offer:
+                    $ref: '#/components/schemas/OfferResource'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /empresa/offers/{offer}:
+    put:
+      tags: [Empresa]
+      summary: Actualizar oferta propia
+      description: |
+        Permite a la empresa modificar una oferta que le pertenece.
+
+        **Authorization:** `OfferPolicy@update` — solo si `company_id` coincide con la empresa del usuario.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: offer
+          required: true
+          schema:
+            type: integer
+          example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                  example: "Nuevo título de la oferta"
+                regular_price:
+                  type: number
+                  example: 25.00
+                offer_price:
+                  type: number
+                  example: 18.00
+                description:
+                  type: string
+                  example: "Descripción actualizada."
+      responses:
+        '200':
+          description: Oferta actualizada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Oferta actualizada exitosamente"
+                  offer:
+                    $ref: '#/components/schemas/OfferResource'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /empresa/coupons:
+    get:
+      tags: [Empresa]
+      summary: Listar cupones de las ofertas de la empresa
+      description: |
+        Devuelve todos los cupones generados para las ofertas de la empresa autenticada,
+        incluyendo información del cliente que los adquirió.
+
+        **Middleware:** `auth:sanctum` + `role:empresa`
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Lista de cupones de la empresa
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CouponResource'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /empresa/coupons/redeem:
+    post:
+      tags: [Empresa]
+      summary: Canjear (redimir) un cupón
+      description: |
+        Permite a la empresa marcar como `redeemed` un cupón presentado por un cliente.
+
+        **Middleware:** `auth:sanctum` + `role:empresa`
+        **Gate:** `canjear-cupon`
+        **Validaciones:**
+        - `code`: required | string | exists:coupons,code
+
+        **Lógica de negocio:**
+        - El cupón debe pertenecer a una oferta de la empresa autenticada
+        - El cupón debe estar en estado `available`
+        - El cupón no debe estar expirado
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+                  example: "PP0014578923"
+      responses:
+        '200':
+          description: Cupón canjeado exitosamente
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Cupón canjeado exitosamente"
+                  coupon:
+                    $ref: '#/components/schemas/CouponResource'
+        '400':
+          description: Cupón no válido para canjear
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericError'
+              examples:
+                yaCanjeado:
+                  summary: Cupón ya canjeado
+                  value:
+                    message: "Este cupón ya fue canjeado o no está disponible"
+                expirado:
+                  summary: Cupón expirado
+                  value:
+                    message: "Este cupón ha expirado"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Cupón de otra empresa o sin permisos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericError'
+              example:
+                message: "No puedes canjear cupones de otra empresa"
+        '404':
+          description: Cupón no encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericError'
+              example:
+                message: "Cupón no encontrado"
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  # ─────────────────────────────────────────
+  # ADMIN — CATEGORÍAS
+  # ─────────────────────────────────────────
+  /admin/categories:
+    get:
+      tags: [Admin — Categorías]
+      summary: Listar todas las categorías
+      description: Devuelve todas las categorías registradas. **Middleware:** `auth:sanctum` + `role:admin`
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Lista de categorías
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CategoryResource'
+              example:
+                data:
+                  - id: 1
+                    name: "Tecnología"
+                  - id: 2
+                    name: "Restaurantes"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+    post:
+      tags: [Admin — Categorías]
+      summary: Crear categoría
+      description: |
+        **Gate:** `acceso-admin`
+        **Validaciones:**
+        - `name`: required | string | max:255 | unique:categories
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  maxLength: 255
+                  example: "Entretenimiento"
+      responses:
+        '201':
+          description: Categoría creada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Categoría creada exitosamente"
+                  category:
+                    $ref: '#/components/schemas/CategoryResource'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/categories/{category}:
+    put:
+      tags: [Admin — Categorías]
+      summary: Actualizar categoría
+      description: |
+        **Gate:** `acceso-admin`
+        **Validaciones:** `name`: required | string | max:255 | unique:categories (ignora el actual)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: category
+          required: true
+          schema:
+            type: integer
+          example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  example: "Entretenimiento y Ocio"
+      responses:
+        '200':
+          description: Categoría actualizada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Categoría actualizada exitosamente"
+                  category:
+                    $ref: '#/components/schemas/CategoryResource'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+    delete:
+      tags: [Admin — Categorías]
+      summary: Eliminar categoría
+      description: '**Gate:** `acceso-admin`'
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: category
+          required: true
+          schema:
+            type: integer
+          example: 1
+      responses:
+        '200':
+          description: Categoría eliminada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Categoría eliminada exitosamente"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ─────────────────────────────────────────
+  # ADMIN — EMPRESAS
+  # ─────────────────────────────────────────
+  /admin/companies:
+    get:
+      tags: [Admin — Empresas]
+      summary: Listar todas las empresas
+      description: '**Gate:** `gestionar-empresas`. Incluye relación con categoría.'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Lista de empresas
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CompanyResource'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+    post:
+      tags: [Admin — Empresas]
+      summary: Crear empresa
+      description: |
+        **Gate:** `gestionar-empresas`
+        **Validaciones:**
+        - `name`: required | string | max:255
+        - `code`: required | string | max:10 | unique:companies
+        - `address`: required | string | max:255
+        - `contact_name`: required | string | max:255
+        - `phone`: required | string | max:20
+        - `email`: required | email | max:255
+        - `commission_percentage`: required | numeric | min:0 | max:100
+        - `category_id`: required | exists:categories,id
+        - `user_id`: nullable | exists:users,id
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, code, address, contact_name, phone, email, commission_percentage, category_id]
+              properties:
+                name:
+                  type: string
+                  example: "Burger Palace"
+                code:
+                  type: string
+                  maxLength: 10
+                  example: "BP001"
+                address:
+                  type: string
+                  example: "Av. Roosevelt, San Salvador"
+                contact_name:
+                  type: string
+                  example: "María Pérez"
+                phone:
+                  type: string
+                  example: "22001234"
+                email:
+                  type: string
+                  format: email
+                  example: "info@burgerpalace.com"
+                commission_percentage:
+                  type: number
+                  minimum: 0
+                  maximum: 100
+                  example: 12.5
+                category_id:
+                  type: integer
+                  example: 2
+                user_id:
+                  type: integer
+                  nullable: true
+                  example: 5
+      responses:
+        '201':
+          description: Empresa creada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Empresa creada exitosamente"
+                  company:
+                    $ref: '#/components/schemas/CompanyResource'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/companies/{company}:
+    get:
+      tags: [Admin — Empresas]
+      summary: Ver detalle de empresa
+      description: '**Authorization:** `CompanyPolicy@view`'
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: company
+          required: true
+          schema:
+            type: integer
+          example: 1
+      responses:
+        '200':
+          description: Detalle de empresa
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyResource'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags: [Admin — Empresas]
+      summary: Actualizar empresa
+      description: |
+        **Gate:** `gestionar-empresas`. Todos los campos son opcionales (partial update).
+        **Validaciones:** Iguales al POST pero con `sometimes` (solo valida si viene el campo).
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: company
+          required: true
+          schema:
+            type: integer
+          example: 1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  example: "Burger Palace Premium"
+                commission_percentage:
+                  type: number
+                  example: 15.0
+                category_id:
+                  type: integer
+                  example: 3
+      responses:
+        '200':
+          description: Empresa actualizada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Empresa actualizada exitosamente"
+                  company:
+                    $ref: '#/components/schemas/CompanyResource'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+    delete:
+      tags: [Admin — Empresas]
+      summary: Eliminar empresa
+      description: '**Gate:** `gestionar-empresas`'
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: company
+          required: true
+          schema:
+            type: integer
+          example: 1
+      responses:
+        '200':
+          description: Empresa eliminada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Empresa eliminada exitosamente"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ─────────────────────────────────────────
+  # ADMIN — OFERTAS
+  # ─────────────────────────────────────────
+  /admin/offers:
+    get:
+      tags: [Admin — Ofertas]
+      summary: Listar todas las ofertas (admin)
+      description: 'Admin ve todas las ofertas. **Middleware:** `auth:sanctum` + `role:admin`'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Lista completa de ofertas
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OfferResource'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+    post:
+      tags: [Admin — Ofertas]
+      summary: Crear oferta (aprobada automáticamente)
+      description: |
+        El admin crea ofertas que quedan inmediatamente con `status=approved`.
+
+        **Gate:** `gestionar-ofertas`
+        Mismas validaciones que POST /empresa/offers.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [company_id, title, regular_price, offer_price, start_date, end_date, limit_date, description]
+              properties:
+                company_id:
+                  type: integer
+                  example: 1
+                title:
+                  type: string
+                  example: "Spa Día Completo — 40% OFF"
+                regular_price:
+                  type: number
+                  example: 80.00
+                offer_price:
+                  type: number
+                  example: 48.00
+                start_date:
+                  type: string
+                  format: date
+                  example: "2026-05-01"
+                end_date:
+                  type: string
+                  format: date
+                  example: "2026-05-31"
+                limit_date:
+                  type: string
+                  format: date
+                  example: "2026-06-30"
+                coupon_limit:
+                  type: integer
+                  nullable: true
+                  example: 30
+                description:
+                  type: string
+                  example: "Día completo de spa con masajes y tratamientos."
+      responses:
+        '201':
+          description: Oferta creada y aprobada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Oferta creada exitosamente"
+                  offer:
+                    $ref: '#/components/schemas/OfferResource'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+
+  /admin/offers/{offer}:
+    get:
+      tags: [Admin — Ofertas]
+      summary: Ver detalle de oferta
+      description: '**Authorization:** `OfferPolicy@view`'
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: offer
+          required: true
+          schema:
+            type: integer
+          example: 1
+      responses:
+        '200':
+          description: Detalle de oferta
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OfferResource'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags: [Admin — Ofertas]
+      summary: Actualizar oferta
+      description: '**Authorization:** `OfferPolicy@update`. Campos opcionales (partial update).'
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: offer
+          required: true
+          schema:
+            type: integer
+          example: 1
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                  example: "Título actualizado"
+                offer_price:
+                  type: number
+                  example: 45.00
+                coupon_limit:
+                  type: integer
+                  example: 50
+      responses:
+        '200':
+          description: Oferta actualizada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Oferta actualizada exitosamente"
+                  offer:
+                    $ref: '#/components/schemas/OfferResource'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags: [Admin — Ofertas]
+      summary: Eliminar oferta
+      description: '**Authorization:** `OfferPolicy@delete` — Solo admin.'
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: offer
+          required: true
+          schema:
+            type: integer
+          example: 1
+      responses:
+        '200':
+          description: Oferta eliminada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Oferta eliminada exitosamente"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/offers/{offer}/approve:
+    patch:
+      tags: [Admin — Ofertas]
+      summary: Aprobar oferta
+      description: |
+        Cambia el estado de la oferta de `pending` a `approved`, haciéndola visible públicamente.
+
+        **Gate:** `aprobar-ofertas` — exclusivo admin.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: offer
+          required: true
+          schema:
+            type: integer
+          example: 3
+      responses:
+        '200':
+          description: Oferta aprobada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Oferta aprobada exitosamente"
+                  offer:
+                    $ref: '#/components/schemas/OfferResource'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/offers/{offer}/reject:
+    patch:
+      tags: [Admin — Ofertas]
+      summary: Rechazar oferta
+      description: |
+        Cambia el estado de la oferta a `rejected`.
+
+        **Gate:** `aprobar-ofertas` — exclusivo admin.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: offer
+          required: true
+          schema:
+            type: integer
+          example: 3
+      responses:
+        '200':
+          description: Oferta rechazada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Oferta rechazada"
+                  offer:
+                    $ref: '#/components/schemas/OfferResource'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ─────────────────────────────────────────
+  # ADMIN — CLIENTES
+  # ─────────────────────────────────────────
+  /admin/clients:
+    get:
+      tags: [Admin — Clientes]
+      summary: Listar todos los clientes
+      description: |
+        Devuelve todos los clientes con datos de usuario y total de compras.
+
+        **Gate:** `acceso-admin`
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Lista de clientes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  clients:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                          example: 1
+                        first_name:
+                          type: string
+                          example: "Juan"
+                        last_name:
+                          type: string
+                          example: "García"
+                        email:
+                          type: string
+                          example: "juan@email.com"
+                        phone:
+                          type: string
+                          example: "78901234"
+                        address:
+                          type: string
+                          example: "Col. San Benito"
+                        dui:
+                          type: string
+                          example: "012345678"
+                        total_purchases:
+                          type: integer
+                          example: 5
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/clients/{client}:
+    get:
+      tags: [Admin — Clientes]
+      summary: Ver detalle de cliente
+      description: |
+        Devuelve el detalle completo de un cliente con su historial de compras y cupones.
+
+        **Gate:** `acceso-admin`
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: client
+          required: true
+          schema:
+            type: integer
+          example: 1
+      responses:
+        '200':
+          description: Detalle del cliente
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  client:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      first_name:
+                        type: string
+                      last_name:
+                        type: string
+                      email:
+                        type: string
+                      phone:
+                        type: string
+                      address:
+                        type: string
+                      dui:
+                        type: string
+                      purchases:
+                        type: array
+                        items:
+                          type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ─────────────────────────────────────────
+  # ADMIN — CUPONES
+  # ─────────────────────────────────────────
+  /admin/coupons:
+    get:
+      tags: [Admin — Cupones]
+      summary: Listar todos los cupones
+      description: |
+        Admin ve todos los cupones del sistema con información de oferta, empresa y cliente.
+
+        **Middleware:** `auth:sanctum` + `role:admin`
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Lista completa de cupones
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CouponResource'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/coupons/redeem:
+    post:
+      tags: [Admin — Cupones]
+      summary: Canjear cupón (admin)
+      description: |
+        El admin puede canjear cualquier cupón sin restricción de empresa.
+
+        **Gate:** `canjear-cupon`
+        Mismas validaciones y lógica que `/empresa/coupons/redeem`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+                  example: "PP0014578923"
+      responses:
+        '200':
+          description: Cupón canjeado exitosamente
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Cupón canjeado exitosamente"
+                  coupon:
+                    $ref: '#/components/schemas/CouponResource'
+        '400':
+          description: Cupón no canjeable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
